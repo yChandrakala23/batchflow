@@ -12,6 +12,8 @@ final class Metrics {
 
     Metrics(MeterRegistry registry, ProviderBreaker breaker) {
         this.registry = registry;
+        // Prometheus cannot see the first failure of a counter that did not exist before it.
+        for (String outcome : new String[] {"done", "dead"}) registry.counter("batchflow.jobs", "outcome", outcome);
         Gauge.builder("batchflow.provider.paused", breaker, b -> b.waitMs() > 0 ? 1 : 0)
                 .description("1 while calls are paused because the provider looks down").register(registry);
     }

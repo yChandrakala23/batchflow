@@ -50,7 +50,7 @@ class ScalingBenchmark extends IntegrationTest {
         for (int i = 0; i < 4; i++) batches.create(Collections.nCopies(10_000, "prompt"));
         db.execute("ANALYZE jobs");
         AtomicInteger done = new AtomicInteger();
-        BatchflowProperties props = new BatchflowProperties(0, 10, Duration.ofSeconds(30), 5, Duration.ofMillis(50),
+        BatchflowProperties props = new BatchflowProperties(0, 100_000, 10, Duration.ofSeconds(30), 5, Duration.ofMillis(50),
                 Duration.ofSeconds(1), Duration.ofSeconds(10), 1_000_000_000, Duration.ofSeconds(1), 10, Mode.MAXIMUM, 10,
                 Duration.ofSeconds(1), null, 0);
         WorkerPool pool = new WorkerPool(queue, (prompt, max) -> {

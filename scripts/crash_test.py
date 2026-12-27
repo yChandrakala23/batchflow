@@ -4,7 +4,7 @@ and that all processes together stayed under the limit.
 Needs Docker Desktop, and the jar: .\\mvnw.cmd package -DskipTests
 Uses its own PostgreSQL database (batchflow_crash) and Redis database (1), both emptied on every run.
 """
-import datetime, json, os, pathlib, random, re, subprocess, sys, time, urllib.request
+import base64, datetime, json, os, pathlib, random, re, secrets, subprocess, sys, time, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 JOBS, WORKERS, KILLS, SEED = 3000, 3, 5, 7
@@ -12,6 +12,8 @@ LIMIT, WINDOW = 80_000, 10  # tokens, seconds
 DB = "batchflow_crash"
 JAVA = str(pathlib.Path(os.environ["JAVA_HOME"], "bin", "java")) if "JAVA_HOME" in os.environ else "java"
 LOGS = ROOT / "target" / "crash-test"
+PASSWORD = secrets.token_hex(16)
+SIGN_IN = {"Authorization": "Basic " + base64.b64encode(f"admin:{PASSWORD}".encode()).decode()}
 
 
 def sql(query, db=DB):
@@ -26,12 +28,13 @@ def start(name, port, workers):
     log = open(LOGS / f"{name}.log", "ab")
     return subprocess.Popen(
         [JAVA, "-Xmx256m", "-Djdk.net.unixdomain.tmpdir=target", "-jar", "target/batchflow-0.1.0-SNAPSHOT.jar",
-         f"--server.port={port}", f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:5434/{DB}",
+         f"--server.port={port}", "--management.server.port=-1", f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:5434/{DB}",
          f"--batchflow.workers={workers}", "--batchflow.lease=5s", "--batchflow.max-attempts=20",
          "--batchflow.retry-base=200ms", "--batchflow.fake-provider-latency=100ms",
          "--batchflow.fake-provider-failure-rate=0.05",
          "--spring.data.redis.database=1", f"--batchflow.token-limit={LIMIT}", f"--batchflow.token-window={WINDOW}s",
-         "--batchflow.provider-timeout=2s", "--logging.level.dev.batchflow.provider=DEBUG"], cwd=ROOT, stdout=log, stderr=log)
+         "--batchflow.provider-timeout=2s", "--logging.level.dev.batchflow.provider=DEBUG"], cwd=ROOT, stdout=log, stderr=log,
+        env={**os.environ, "BATCHFLOW_PASSWORD": PASSWORD})
 
 
 def wait_for(condition, seconds, what):
@@ -65,11 +68,12 @@ def main():
                  'BEGIN INSERT INTO saves VALUES (NEW.id); RETURN NEW; END';
                CREATE TRIGGER log_save AFTER UPDATE OF result ON jobs FOR EACH ROW EXECUTE FUNCTION log_save()""")
         body = json.dumps({"prompts": [f"prompt {i}" for i in range(JOBS)]}).encode()
-        request = urllib.request.Request("http://localhost:8081/batches", body, {"Content-Type": "application/json"})
+        request = urllib.request.Request("http://localhost:8081/batches", body, {"Content-Type": "application/json", **SIGN_IN})
         batch = json.load(urllib.request.urlopen(request, timeout=30))["id"]
 
         def progress():
-            return json.load(urllib.request.urlopen(f"http://localhost:8081/batches/{batch}", timeout=10))["jobs"]
+            url = f"http://localhost:8081/batches/{batch}"
+            return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=SIGN_IN), timeout=10))["jobs"]
 
         began = time.time()
         workers = [start(f"worker{i}", 8082 + i, 4) for i in range(WORKERS)]

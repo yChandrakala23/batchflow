@@ -21,6 +21,7 @@ public class TokenLimiter {
             List.of("{batchflow:tokens}:meta", "{batchflow:tokens}:expiry", "{batchflow:tokens}:amounts");
     private static final RedisScript<Long> RESERVE = RedisScript.of(new ClassPathResource("lua/reserve.lua"), Long.class);
     private static final RedisScript<Long> SETTLE = RedisScript.of(new ClassPathResource("lua/settle.lua"), Long.class);
+    private static final RedisScript<Long> USAGE = RedisScript.of(new ClassPathResource("lua/usage.lua"), Long.class);
     public static final long NEVER = -1;
 
     private final StringRedisTemplate redis;
@@ -40,6 +41,11 @@ public class TokenLimiter {
     /** Corrects a reservation to the tokens the call really used. Safe to repeat. */
     public void settle(String id, long tokens) {
         redis.execute(SETTLE, KEYS, id, "" + tokens, "" + props.tokenWindow().toMillis());
+    }
+
+    /** Tokens that count towards the limit now, or -1 during the wait after Redis started empty. */
+    public long used() {
+        return redis.execute(USAGE, KEYS);
     }
 
     /** Gives back a reservation whose call was never made. */

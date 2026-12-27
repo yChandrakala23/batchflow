@@ -9,23 +9,37 @@ spring:
     port: ${REDIS_PORT:6380}
     timeout: 1s             # the default of 60 s would freeze workers when Redis is down
     connect-timeout: 1s
+  security.user:
+    name: ${BATCHFLOW_USER:admin}
+    password: ${BATCHFLOW_PASSWORD:}   # if empty, a random one is made and written to the log at every start
+server:
+  shutdown: graceful
+  servlet.session:
+    timeout: 8h
+    cookie:
+      http-only: true
+      same-site: strict
+      secure: ${HTTPS_ONLY:false}      # set to true behind HTTPS
 management:
+  # Health and metrics need no sign-in, so they have their own port. Do not make it public.
+  server.port: ${MANAGEMENT_PORT:8081}
   endpoints.web.exposure.include: health, prometheus
 batchflow:
-  workers: 4
+  workers: ${WORKERS:4}
+  max-queued-jobs: 100000   # more waiting jobs than this and new batches are refused with 429
   claim-size: 10        # jobs a worker takes per claim
   lease: 30s            # renewed every 10s while a worker is alive
   max-attempts: 5       # then the job is marked DEAD
   retry-base: 1s        # doubles after each failure, with jitter
   retry-max: 60s
-  provider-timeout: 10s
-  token-limit: 20000    # tokens all workers together may use per token-window
-  token-window: 10s     # short for the fake provider; real providers usually count per 60s
+  provider-timeout: ${LLM_TIMEOUT:10s}
+  token-limit: ${TOKEN_LIMIT:20000}    # tokens all workers together may use per token-window
+  token-window: ${TOKEN_WINDOW:10s}     # short for the fake provider; real providers usually count per 60s
   max-output-tokens: 200
   reservation: maximum  # or average, predicted: faster, but the limit can be exceeded; see README
   pause-after-failures: 10  # failures in a row; keep above max-attempts so one bad job cannot cause a pause
   provider-pause: 15s
-  provider: fake        # or openai: any API with OpenAI's chat completions format
+  provider: ${LLM_PROVIDER:fake}        # or openai: any API with OpenAI's chat completions format
   openai:
     base-url: ${LLM_BASE_URL:http://127.0.0.1:11434/v1}   # Ollama on this computer
     model: ${LLM_MODEL:llama3.1}

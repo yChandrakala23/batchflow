@@ -5,7 +5,7 @@ limits, and every job ends as `DONE` or `DEAD` even if workers crash.
 
 [![CI](https://github.com/yChandrakala23/batchflow/actions/workflows/ci.yml/badge.svg)](https://github.com/yChandrakala23/batchflow/actions/workflows/ci.yml)
 
-Java 17, Spring Boot, PostgreSQL, Redis, Prometheus, Grafana. What was measured, all on one laptop:
+Java 17, Spring Boot, PostgreSQL, Redis, React, TypeScript, Docker, Prometheus, Grafana. What was measured, all on one laptop:
 
 - **No job lost or saved twice** in 3,000 jobs while worker processes were force-killed five times.
 - **One token limit shared by all workers**, never exceeded in that test.
@@ -14,39 +14,67 @@ Java 17, Spring Boot, PostgreSQL, Redis, Prometheus, Grafana. What was measured,
 - **Roughly 800 to 1,000 jobs per second** at most, and claiming stays at about 5 ms with a million finished jobs in the table.
 
 ```
-Client -> API -> PostgreSQL (jobs) <-> Workers -> AI provider
-                                          |
-                                     Redis (token limit)
+Console, scripts -> API -> PostgreSQL (jobs) <-> Workers -> AI provider
+                                                    |
+                                               Redis (token limit)
 ```
 
 ## Run
 
-Needs Java 17+ and Docker Desktop running.
+Needs only Docker Desktop. Copy `.env.example` to `.env`, set the two passwords, then:
+
+```powershell
+docker compose --profile app up -d --build --wait
+```
+
+Open <http://localhost:8080> and sign in as `admin`. For more workers, add `--scale worker=3`.
+
+![The console while a batch runs](docs/console.jpg)
+
+The console shows whether anything is wrong, submits batches, follows their progress, shows every answer, retries failed
+jobs, cancels batches and downloads results as CSV. It is built with React and TypeScript (`web/`), served by the app itself.
+
+### API
+
+Scripts sign in with HTTP Basic, using the same name and password:
+
+```powershell
+$auth = @{ Authorization = "Basic " + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("admin:<password>")) }
+```
+
+```powershell
+Invoke-RestMethod http://localhost:8080/batches -Method Post -Headers $auth -ContentType application/json -Body '{"name":"First","prompts":["hello","world"]}'
+```
+
+| Request | What it does |
+|---|---|
+| `POST /batches` | Submits prompts. With an `Idempotency-Key` header, repeating it is safe. `429` when the queue is full |
+| `GET /batches?limit=20&before=<id>` | Lists batches, newest first |
+| `GET /batches/{id}` | Progress and tokens used |
+| `GET /batches/{id}/results?after=0&limit=100&status=DEAD` | Answers, page by page |
+| `GET /batches/{id}/results.csv` | All answers as a file |
+| `POST /batches/{id}/retry` | Gives failed jobs new attempts |
+| `POST /batches/{id}/cancel` | Stops unfinished jobs |
+
+### Develop
+
+Needs Java 17+, Node 24 and Docker Desktop. Tests:
 
 ```powershell
 .\mvnw.cmd test
 ```
 
-To run the app:
-
 ```powershell
-docker compose up -d --wait
+npm --prefix web ci; npm --prefix web test
 ```
 
-```powershell
-.\mvnw.cmd spring-boot:run
-```
-
-```powershell
-Invoke-RestMethod http://localhost:8080/batches -Method Post -ContentType application/json -Body '{"prompts":["hello","world"]}'
-```
-
-`GET /batches/{id}` shows progress and `GET /batches/{id}/results?after=0&limit=100` returns the answers page by page.
+To run it outside Docker, start `docker compose up -d --wait` and `.\mvnw.cmd spring-boot:run`, then `npm --prefix web run dev`
+for a console that reloads on every change. Without `BATCHFLOW_PASSWORD`, a random password is written to the log.
 
 ### With a real model
 
 By default the provider is simulated. Any API with OpenAI's chat completions format works; this uses
-[Ollama](https://ollama.com) on the same computer:
+[Ollama](https://ollama.com) on the same computer, outside Docker (for Docker, see `.env.example`):
 
 ```powershell
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--batchflow.provider=openai --batchflow.workers=1 --batchflow.provider-timeout=120s"
@@ -55,15 +83,29 @@ By default the provider is simulated. Any API with OpenAI's chat completions for
 For another provider, set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`, and set `token-limit` and `token-window` to your
 account's limit. Only Ollama with Llama 3.1 has been tried.
 
-### Dashboard
+### Monitoring and alerts
 
 ```powershell
-docker compose --profile monitoring up -d --wait
+docker compose --profile app --profile monitoring up -d --wait
 ```
 
-Then open <http://localhost:3000/d/batchflow>.
+Grafana is at <http://localhost:3000/d/batchflow>; sign in as `admin` with `GRAFANA_PASSWORD`. Set `ALERT_WEBHOOK_URL` to
+be told when:
 
-![Dashboard during a run with simulated failures](docs/dashboard.jpg)
+- no BatchFlow process answers,
+- the AI provider looks down,
+- jobs are waiting but none finish for five minutes, or
+- a job failed for good.
+
+![Grafana during a run with simulated failures](docs/dashboard.jpg)
+
+### On a server
+
+- Put a reverse proxy with HTTPS in front of port 8080 and set `HTTPS_ONLY=true`, so the session cookie is never sent
+  unencrypted.
+- Limit sign-in attempts in that proxy; the app itself does not.
+- Keep port 8081 private. It serves health and metrics without sign-in.
+- Change the PostgreSQL password in `docker-compose.yml` and back the database up.
 
 ## How claiming works
 
@@ -166,6 +208,8 @@ Finished jobs do not slow claiming because the index contains only pending ones.
 | The request is invalid | `DEAD` at once, with the reason in `last_error` |
 | A job crashes every worker | Each crash counts as a failure, so it ends up `DEAD` |
 | The app is stopped normally | Calls in progress finish; claimed jobs not yet started are handed back |
+| More than `max-queued-jobs` are waiting | New batches are refused with `429` until the queue is shorter |
+| A batch is cancelled during a call | The reply is discarded; the tokens it used still count |
 | A client sends the same batch twice | With an `Idempotency-Key` header, the original batch is returned |
 
 To force-kill real worker processes during a run, then check the results and the shared limit:
@@ -190,7 +234,10 @@ python scripts\crash_test.py
   pause, it waits rather than becoming `DEAD`.
 - **Predictions are kept in memory per process**, so each one learns again after a restart. The first replies to finish tend to
   be the shortest, so early predictions can be too low.
-- The API has no sign-in and accepts batches however long the queue is, so do not expose it to the internet.
+- There is one account, and everyone who signs in sees every batch. Sessions are kept in memory, so restarting the app signs
+  everyone out, and only one `app` container can serve the console; `worker` containers scale freely.
+- Jobs run roughly in the order they were submitted, so a large batch delays the ones after it.
+- Finished batches are kept forever; nothing deletes old ones.
 - After Redis starts empty, the first wait includes the whole `provider-timeout`: over two minutes with the Ollama settings above.
 - Only tokens are limited, not requests per minute.
 - PostgreSQL is a single point of failure in this setup.

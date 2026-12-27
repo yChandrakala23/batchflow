@@ -50,6 +50,7 @@ public class WorkerPool {
     private final ExecutorService calls = Executors.newCachedThreadPool();
     private final ScheduledExecutorService maintenance = Executors.newScheduledThreadPool(2);
     private volatile boolean running = true;
+    private volatile int size;
 
     public WorkerPool(JobQueue queue, LlmProvider provider, TokenLimiter limiter, BatchflowProperties props,
             MeterRegistry registry) {
@@ -68,11 +69,24 @@ public class WorkerPool {
     }
 
     public void start(int count) {
+        size = count;
         // A third of the lease: two renewals can fail before the lease is lost.
         long everyMs = Math.max(1, props.lease().toMillis() / 3);
         maintenance.scheduleWithFixedDelay(logErrors("renew leases", this::renewLeases), everyMs, everyMs, TimeUnit.MILLISECONDS);
         maintenance.scheduleWithFixedDelay(logErrors("recover jobs", this::recoverJobs), 0, everyMs, TimeUnit.MILLISECONDS);
         for (int i = 0; i < count; i++) workers.submit(this::loop);
+    }
+
+    int size() {
+        return size;
+    }
+
+    int jobsHeld() {
+        return held.size();
+    }
+
+    boolean paused() {
+        return breaker.waitMs() > 0;
     }
 
     /** Stops claiming, lets calls in progress finish, and hands back claimed jobs that were not started. */
@@ -132,7 +146,8 @@ public class WorkerPool {
                 if (held.remove(job)) queue.release(job); // stopping; otherwise the lease was already lost
                 return;
             }
-            stillOurs = queue.complete(job, callProvider(job, reservation, mostTokens));
+            LlmProvider.Reply reply = callProvider(job, reservation, mostTokens);
+            stillOurs = queue.complete(job, reply.text(), reply.inputTokens(), reply.outputTokens());
             if (stillOurs) metrics.job("done");
         } catch (ProviderException e) {
             stillOurs = recordFailure(job, e);
@@ -203,7 +218,7 @@ public class WorkerPool {
     }
 
     /** Limits how long a call may take. Without this, a call that hangs would have its lease renewed forever. */
-    private String callProvider(Job job, String reservation, long mostTokens) throws InterruptedException {
+    private LlmProvider.Reply callProvider(Job job, String reservation, long mostTokens) throws InterruptedException {
         long start = System.nanoTime();
         Future<LlmProvider.Reply> call = calls.submit(() -> provider.complete(job.prompt(), props.maxOutputTokens()));
         try {
@@ -213,7 +228,7 @@ public class WorkerPool {
             metrics.tokens(reply);
             predictor.record(job.batchId(), reply.outputTokens());
             updateLimiter(() -> limiter.settle(reservation, reply.tokens()));
-            return reply.text();
+            return reply;
         } catch (TimeoutException e) {
             metrics.call("timeout", start);
             // Not settled: the provider may still be working on it, so the full reservation stays until it expires.

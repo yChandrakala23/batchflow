@@ -4,4 +4,9 @@ scrape_configs:
   - job_name: batchflow
     metrics_path: /actuator/prometheus
     static_configs:
-      - targets: ["host.docker.internal:8080"]   # the app runs outside Docker; add a line per extra process
+      - targets: ["host.docker.internal:8081"]   # started with mvnw, outside Docker
+    dns_sd_configs:                               # started with Docker Compose, any number of workers
+      - names: [app, worker]
+        type: A
+        port: 8081
+        refresh_interval: 10s

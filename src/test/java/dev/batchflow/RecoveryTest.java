@@ -45,13 +45,13 @@ class RecoveryTest extends IntegrationTest {
         expireLease();
 
         assertThat(queue.recoverExpired(5)).isEqualTo(1);
-        assertThat(queue.complete(dead, "late")).isFalse();
+        assertThat(queue.complete(dead, "late", 1, 1)).isFalse();
         Job second = claim();
 
         assertThat(second.fence()).isEqualTo(2);
         assertThat(second.failures()).isEqualTo(1);
-        assertThat(queue.complete(dead, "late")).isFalse();
-        assertThat(queue.complete(second, "answer")).isTrue();
+        assertThat(queue.complete(dead, "late", 1, 1)).isFalse();
+        assertThat(queue.complete(second, "answer", 1, 1)).isTrue();
         assertThat(db.queryForObject("SELECT result FROM jobs", String.class)).isEqualTo("answer");
     }
 

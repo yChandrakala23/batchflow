@@ -1,3 +1,28 @@
+x-settings: &settings
+  DATABASE_URL: jdbc:postgresql://postgres:5432/batchflow
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+  BATCHFLOW_PASSWORD: ${BATCHFLOW_PASSWORD:-}   # if empty, see the random one with: docker compose logs app
+  HTTPS_ONLY: ${HTTPS_ONLY:-false}
+  LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+  LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
+  LLM_MODEL: ${LLM_MODEL:-llama3.1}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_TIMEOUT: ${LLM_TIMEOUT:-10s}
+  TOKEN_LIMIT: ${TOKEN_LIMIT:-20000}
+  TOKEN_WINDOW: ${TOKEN_WINDOW:-10s}
+x-batchflow: &batchflow
+  image: batchflow
+  build: .
+  profiles: [app]
+  restart: unless-stopped
+  mem_limit: 512m
+  stop_grace_period: 40s                        # calls in progress may finish
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_healthy}
 services:
   postgres:
     image: postgres:17-alpine
@@ -25,6 +50,19 @@ services:
       retries: 30
     volumes:
       - batchflow-redis:/data
+  # The app itself. Started only with: docker compose --profile app up -d --build --wait
+  app:                               # the API and the console
+    <<: *batchflow
+    environment:
+      <<: *settings
+      WORKERS: 0
+    ports:
+      - "127.0.0.1:8080:8080"
+  worker:                            # more of them: add --scale worker=3
+    <<: *batchflow
+    environment:
+      <<: *settings
+      WORKERS: 4
   # Started only with: docker compose --profile monitoring up -d --wait
   prometheus:
     image: prom/prometheus:v3.17.0
@@ -35,17 +73,21 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - batchflow-prometheus:/prometheus
   grafana:
     image: grafana/grafana:13.4.1
     profiles: [monitoring]
     environment:
-      GF_AUTH_ANONYMOUS_ENABLED: "true"   # view without signing in; reachable from this computer only
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}   # the user is admin; used at the first start only
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://localhost:9/not-set}
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - batchflow-grafana:/var/lib/grafana
 volumes:
+  batchflow-prometheus:
+  batchflow-grafana:
   batchflow-redis:
   batchflow-pg:

@@ -42,7 +42,7 @@ class WorkerPoolTest extends IntegrationTest {
     }
 
     private WorkerPool pool(Call provider, Duration lease, Duration timeout) {
-        BatchflowProperties props = new BatchflowProperties(0, 10, lease, 3, Duration.ofMillis(20),
+        BatchflowProperties props = new BatchflowProperties(0, 100_000, 10, lease, 3, Duration.ofMillis(20),
                 Duration.ofMillis(100), timeout, 1_000_000, Duration.ofSeconds(1), 10,
                 ReplyLengthPredictor.Mode.MAXIMUM, 5, Duration.ofMillis(200), null, 0);
         WorkerPool pool = new WorkerPool(queue, (prompt, maxOutput) -> {

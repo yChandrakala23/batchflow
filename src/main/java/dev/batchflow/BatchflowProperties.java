@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("batchflow")
 public record BatchflowProperties(
         int workers,
+        long maxQueuedJobs,
         int claimSize,
         Duration lease,
         int maxAttempts,

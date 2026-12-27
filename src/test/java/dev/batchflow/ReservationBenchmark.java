@@ -97,7 +97,7 @@ class ReservationBenchmark extends IntegrationTest {
                 return Long.parseLong(prompt.split(",")[0]); // exact, so that only output reservations differ
             }
         };
-        BatchflowProperties props = new BatchflowProperties(0, 1, Duration.ofSeconds(30), 5, Duration.ofMillis(50),
+        BatchflowProperties props = new BatchflowProperties(0, 100_000, 1, Duration.ofSeconds(30), 5, Duration.ofMillis(50),
                 Duration.ofSeconds(1), Duration.ofSeconds(4), LIMIT, Duration.ofNanos(WINDOW_NS), maxOutput, mode, 10,
                 Duration.ofSeconds(1), null, 0);
         WorkerPool pool = new WorkerPool(queue, provider, new TokenLimiter(redis, props), props, new SimpleMeterRegistry());

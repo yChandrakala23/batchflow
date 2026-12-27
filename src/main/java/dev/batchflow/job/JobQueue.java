@@ -45,13 +45,16 @@ public class JobQueue {
      *
      * @return false if this worker no longer owns the job; the result is then discarded
      */
-    public boolean complete(Job job, String result) {
+    public boolean complete(Job job, String result, long inputTokens, long outputTokens) {
         // If the job was claimed again, its fence is higher and this matches no row.
         int updated = db.sql("""
                 UPDATE jobs
-                SET status = 'DONE', result = :result, lease_until = NULL
+                SET status = 'DONE', result = :result, input_tokens = :input, output_tokens = :output,
+                    finished_at = now(), lease_until = NULL
                 WHERE id = :id AND fence = :fence AND status = 'RUNNING'""")
                 .param("result", result)
+                .param("input", inputTokens)
+                .param("output", outputTokens)
                 .param("id", job.id())
                 .param("fence", job.fence())
                 .update();
@@ -101,7 +104,7 @@ public class JobQueue {
     public boolean giveUp(Job job, String error) {
         return db.sql("""
                 UPDATE jobs
-                SET status = 'DEAD', failures = failures + 1, last_error = :error, lease_until = NULL
+                SET status = 'DEAD', failures = failures + 1, last_error = :error, finished_at = now(), lease_until = NULL
                 WHERE id = :id AND fence = :fence AND status = 'RUNNING'""")
                 .param("error", error)
                 .param("id", job.id())
@@ -127,6 +130,7 @@ public class JobQueue {
         return db.sql("""
                 UPDATE jobs
                 SET status = CASE WHEN failures + 1 >= :maxAttempts THEN 'DEAD' ELSE 'PENDING' END,
+                    finished_at = CASE WHEN failures + 1 >= :maxAttempts THEN now() END,
                     failures = failures + 1, last_error = 'Worker stopped renewing the lease',
                     lease_until = NULL, run_at = now()
                 WHERE id IN (

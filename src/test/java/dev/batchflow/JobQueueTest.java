@@ -113,7 +113,7 @@ class JobQueueTest extends IntegrationTest {
         submit(1);
         Job job = queue.claim(1, LEASE).get(0);
 
-        assertThat(queue.complete(job, "answer")).isTrue();
+        assertThat(queue.complete(job, "answer", 1, 1)).isTrue();
 
         assertThat(db.queryForMap("SELECT status, result FROM jobs"))
                 .containsEntry("status", "DONE").containsEntry("result", "answer");
@@ -125,7 +125,7 @@ class JobQueueTest extends IntegrationTest {
         Job old = queue.claim(1, LEASE).get(0);
         db.update("UPDATE jobs SET fence = fence + 1"); // as if another worker had claimed it since
 
-        assertThat(queue.complete(old, "late answer")).isFalse();
+        assertThat(queue.complete(old, "late answer", 1, 1)).isFalse();
 
         assertThat(db.queryForMap("SELECT status, result FROM jobs"))
                 .containsEntry("status", "RUNNING").containsEntry("result", null);
@@ -136,8 +136,8 @@ class JobQueueTest extends IntegrationTest {
         submit(1);
         Job job = queue.claim(1, LEASE).get(0);
 
-        assertThat(queue.complete(job, "first")).isTrue();
-        assertThat(queue.complete(job, "second")).isFalse();
+        assertThat(queue.complete(job, "first", 1, 1)).isTrue();
+        assertThat(queue.complete(job, "second", 1, 1)).isFalse();
 
         assertThat(db.queryForObject("SELECT result FROM jobs", String.class)).isEqualTo("first");
     }

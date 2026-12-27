@@ -36,7 +36,7 @@ class TokenLimiterTest extends IntegrationTest {
 
     private static BatchflowProperties props(long limit, Duration window, Duration maxCall, int maxOutput,
             ReplyLengthPredictor.Mode mode) {
-        return new BatchflowProperties(0, 5, Duration.ofSeconds(30), 3, Duration.ofMillis(20), Duration.ofMillis(100),
+        return new BatchflowProperties(0, 100_000, 5, Duration.ofSeconds(30), 3, Duration.ofMillis(20), Duration.ofMillis(100),
                 maxCall, limit, window, maxOutput, mode, 5, Duration.ofMillis(200), null, 0);
     }
 

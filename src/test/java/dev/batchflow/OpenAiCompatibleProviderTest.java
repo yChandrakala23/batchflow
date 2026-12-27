@@ -50,7 +50,7 @@ class OpenAiCompatibleProviderTest {
     private OpenAiCompatibleProvider provider(String key) {
         return new OpenAiCompatibleProvider(json,
                 new Settings("http://127.0.0.1:" + server.getAddress().getPort() + "/v1", "m", key),
-                new BatchflowProperties(0, 1, null, 1, null, null, Duration.ofSeconds(5), 1, null, 1, null, 1, null, null, 0));
+                new BatchflowProperties(0, 100_000, 1, null, 1, null, null, Duration.ofSeconds(5), 1, null, 1, null, 1, null, null, 0));
     }
 
     @Test

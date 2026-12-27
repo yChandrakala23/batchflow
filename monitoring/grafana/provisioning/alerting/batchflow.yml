@@ -1,0 +1,81 @@
+# Loaded by Grafana. Messages go to ALERT_WEBHOOK_URL.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: batchflow
+    folder: BatchFlow
+    interval: 30s
+    rules:
+      - uid: app-down
+        title: BatchFlow is not running
+        condition: B
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: "No BatchFlow process answers. New batches are refused and nothing is processed."}
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prometheus
+            model: {refId: A, instant: true, expr: "sum(up{job=\"batchflow\"}) or vector(0)"}
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: threshold, expression: A, conditions: [{evaluator: {type: lt, params: [1]}}]}
+      - uid: provider-paused
+        title: The AI provider looks down
+        condition: B
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: "Calls are paused and one is tested every 15 seconds. Work continues by itself when the provider is back."}
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prometheus
+            model: {refId: A, instant: true, expr: "max(max_over_time(batchflow_provider_paused[1m]))"}
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}
+      - uid: queue-stuck
+        title: Jobs are waiting but none finish
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: "Check that workers are online, and that Redis and the AI provider can be reached."}
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prometheus
+            model: {refId: A, instant: true, expr: "max(batchflow_queue_jobs{status=\"PENDING\"}) > 0 and (sum(increase(batchflow_jobs_total{outcome=\"done\"}[5m])) or vector(0)) == 0"}
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}
+      - uid: jobs-failed
+        title: Jobs failed for good
+        condition: B
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations: {summary: "Open the batch in the console to see the reasons, then choose Retry failed jobs."}
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: prometheus
+            model: {refId: A, instant: true, expr: "sum(increase(batchflow_jobs_total{outcome=\"dead\"}[10m]))"}
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}
+contactPoints:
+  - orgId: 1
+    name: webhook
+    receivers:
+      - uid: webhook
+        type: webhook
+        settings: {url: $ALERT_WEBHOOK_URL}
+policies:
+  - orgId: 1
+    receiver: webhook
+    group_by: [alertname]
+    group_wait: 10s
+    repeat_interval: 4h
