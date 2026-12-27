@@ -1,0 +1,7 @@
+target/
+.idea/
+*.iml
+.vscode/
+.env
+desktop.ini
+INTERVIEW_NOTES.md

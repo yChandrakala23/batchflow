@@ -1,0 +1,27 @@
+spring:
+  application.name: batchflow
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://127.0.0.1:5434/batchflow}
+    username: ${DATABASE_USER:batchflow}
+    password: ${DATABASE_PASSWORD:batchflow}
+  data.redis:
+    host: ${REDIS_HOST:127.0.0.1}
+    port: ${REDIS_PORT:6380}
+    timeout: 1s             # the default of 60 s would freeze workers when Redis is down
+    connect-timeout: 1s
+batchflow:
+  workers: 4
+  claim-size: 10        # jobs a worker takes per claim
+  lease: 30s            # renewed every 10s while a worker is alive
+  max-attempts: 5       # then the job is marked DEAD
+  retry-base: 1s        # doubles after each failure, with jitter
+  retry-max: 60s
+  provider-timeout: 10s
+  token-limit: 20000    # tokens all workers together may use per token-window
+  token-window: 10s     # short for the fake provider; real providers usually count per 60s
+  max-output-tokens: 200
+  reservation: maximum  # or average, predicted: faster, but the limit can be exceeded; see README
+  pause-after-failures: 10  # failures in a row; keep above max-attempts so one bad job cannot cause a pause
+  provider-pause: 15s
+  fake-provider-latency: 50ms
+  fake-provider-failure-rate: 0

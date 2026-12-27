@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: batchflow
+      POSTGRES_USER: batchflow
+      POSTGRES_PASSWORD: batchflow   # local development only
+    ports:
+      - "127.0.0.1:5434:5432"        # 5434 avoids a PostgreSQL already installed on this machine
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "batchflow"]
+      interval: 2s
+      retries: 30
+    volumes:
+      - batchflow-pg:/var/lib/postgresql/data
+  redis:
+    image: redis:7-alpine
+    # Save every write: losing recent reservations could let workers exceed the limit after a restart.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
+    ports:
+      - "127.0.0.1:6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+    volumes:
+      - batchflow-redis:/data
+volumes:
+  batchflow-redis:
+  batchflow-pg:
