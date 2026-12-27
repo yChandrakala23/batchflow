@@ -9,6 +9,7 @@ import dev.batchflow.limit.TokenLimiter;
 import dev.batchflow.provider.LlmProvider;
 import dev.batchflow.provider.ProviderException;
 import dev.batchflow.worker.WorkerPool;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,7 +48,7 @@ class WorkerPoolTest extends IntegrationTest {
         WorkerPool pool = new WorkerPool(queue, (prompt, maxOutput) -> {
             calls.incrementAndGet();
             return new LlmProvider.Reply(provider.reply(prompt), 5, 5);
-        }, new TokenLimiter(redis, props), props);
+        }, new TokenLimiter(redis, props), props, new SimpleMeterRegistry());
         pools.add(pool);
         return pool;
     }

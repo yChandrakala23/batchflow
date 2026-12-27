@@ -3,15 +3,21 @@
 A fault-tolerant batch processor for LLM requests. Clients submit many prompts; workers process them within provider
 limits, and every job ends as `DONE` or `DEAD` even if workers crash.
 
-**Status: stages 1 to 4 complete.** Stage 5 is planned, not built. The AI provider is simulated.
+[![CI](https://github.com/yChandrakala23/batchflow/actions/workflows/ci.yml/badge.svg)](https://github.com/yChandrakala23/batchflow/actions/workflows/ci.yml)
 
-| Stage | Scope | Done when |
-|---|---|---|
-| 1 | Submit API, jobs table, claiming, fake provider | 4 workers finish 1,000 jobs, one provider call each |
-| 2 | Lease renewal and recovery, retries, idempotent submit | Workers are killed mid-run and no job is lost |
-| 3 | Redis token limiter (reserve, then settle), pausing while the provider is down | Many workers share one limit correctly |
-| 4 | Reply-length prediction | Measured against two simple methods |
-| 5 | Load tests, dashboards, CI, a real provider | Results reproducible from this file |
+Java 17, Spring Boot, PostgreSQL, Redis, Prometheus, Grafana. What was measured, all on one laptop:
+
+- **No job lost or saved twice** in 3,000 jobs while worker processes were force-killed five times.
+- **One token limit shared by all workers**, never exceeded in that test.
+- **38% less time** for the same jobs by predicting reply lengths instead of reserving the maximum (2,048 tokens), with a
+  simulated provider and real reply lengths.
+- **Roughly 800 to 1,000 jobs per second** at most, and claiming stays at about 5 ms with a million finished jobs in the table.
+
+```
+Client -> API -> PostgreSQL (jobs) <-> Workers -> AI provider
+                                          |
+                                     Redis (token limit)
+```
 
 ## Run
 
@@ -34,6 +40,30 @@ docker compose up -d --wait
 ```powershell
 Invoke-RestMethod http://localhost:8080/batches -Method Post -ContentType application/json -Body '{"prompts":["hello","world"]}'
 ```
+
+`GET /batches/{id}` shows progress and `GET /batches/{id}/results?after=0&limit=100` returns the answers page by page.
+
+### With a real model
+
+By default the provider is simulated. Any API with OpenAI's chat completions format works; this uses
+[Ollama](https://ollama.com) on the same computer:
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--batchflow.provider=openai --batchflow.workers=1 --batchflow.provider-timeout=120s"
+```
+
+For another provider, set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`, and set `token-limit` and `token-window` to your
+account's limit. Only Ollama with Llama 3.1 has been tried.
+
+### Dashboard
+
+```powershell
+docker compose --profile monitoring up -d --wait
+```
+
+Then open <http://localhost:3000/d/batchflow>.
+
+![Dashboard during a run with simulated failures](docs/dashboard.jpg)
 
 ## How claiming works
 
@@ -96,6 +126,33 @@ To repeat it (about 10 minutes; results go to `data/reservation_benchmark.csv`):
 
 `scripts/collect_lengths.py` records the reply lengths and needs [Ollama](https://ollama.com) with `llama3.1`.
 
+## How it scales
+
+Median of 3 runs on one laptop that also ran PostgreSQL and Redis, in jobs per second. The token limit was set too high to
+matter.
+
+| Workers | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| Provider replies at once | 77 | 165 | 385 | 785 | 835 | 835 |
+
+| Workers | 4 | 16 | 64 | 128 |
+|---|---|---|---|---|
+| Provider takes 100 ms | 32 | 129 | 503 | 936 |
+
+With a provider that takes time, as real ones do, throughput grows with workers until it nears the ceiling of roughly 800 to
+1,000 jobs per second. Raising the database connection pool from 10 to 30 did not lift that ceiling, so connections are not
+the cause; what is has not been established. Single runs vary by up to about 30%.
+
+| Finished jobs in the table | 0 | 100,000 | 1,000,000 |
+|---|---|---|---|
+| Median time to claim 10 jobs | 5.1 ms | 5.1 ms | 5.3 ms |
+
+Finished jobs do not slow claiming because the index contains only pending ones. To repeat (about 5 minutes):
+
+```powershell
+.\mvnw.cmd test "-Dtest=ScalingBenchmark"
+```
+
 ## How failures are handled
 
 | What goes wrong | What happens |
@@ -133,5 +190,7 @@ python scripts\crash_test.py
   pause, it waits rather than becoming `DEAD`.
 - **Predictions are kept in memory per process**, so each one learns again after a restart. The first replies to finish tend to
   be the shortest, so early predictions can be too low.
+- The API has no sign-in and accepts batches however long the queue is, so do not expose it to the internet.
+- After Redis starts empty, the first wait includes the whole `provider-timeout`: over two minutes with the Ollama settings above.
 - Only tokens are limited, not requests per minute.
 - PostgreSQL is a single point of failure in this setup.

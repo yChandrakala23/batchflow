@@ -4,10 +4,12 @@ import dev.batchflow.BatchflowProperties;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /** Stands in for a paid AI API: waits, sometimes fails, otherwise echoes and charges for a random reply length. */
 @Component
+@ConditionalOnProperty(name = "batchflow.provider", havingValue = "fake")
 public class FakeLlmProvider implements LlmProvider {
     private static final Logger log = LoggerFactory.getLogger(FakeLlmProvider.class);
 

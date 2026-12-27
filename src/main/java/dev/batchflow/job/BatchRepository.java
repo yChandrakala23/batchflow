@@ -63,6 +63,16 @@ public class BatchRepository {
         return counts.isEmpty() ? Optional.empty() : Optional.of(counts);
     }
 
+    public record Result(long id, String prompt, String status, String result, String lastError) {}
+
+    /** Up to {@code limit} jobs of a batch in the order they were submitted, starting after job {@code afterId}. */
+    public List<Result> results(UUID batchId, long afterId, int limit) {
+        return db.query("""
+                SELECT id, prompt, status, result, last_error FROM jobs
+                WHERE batch_id = ? AND id > ? ORDER BY id LIMIT ?""", (rs, row) -> new Result(rs.getLong(1),
+                rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5)), batchId, afterId, limit);
+    }
+
     private static String hash(List<String> prompts) {
         try {
             MessageDigest sha = MessageDigest.getInstance("SHA-256");

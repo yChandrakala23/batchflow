@@ -2,6 +2,8 @@ package dev.batchflow.api;
 
 import dev.batchflow.job.BatchRepository;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
@@ -19,6 +21,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -55,5 +58,12 @@ public class BatchController {
     @GetMapping("/{id}")
     ResponseEntity<BatchResponse> get(@PathVariable UUID id) {
         return ResponseEntity.of(batches.progress(id).map(jobs -> new BatchResponse(id, jobs)));
+    }
+
+    /** One page of jobs. For the next page, pass the last id received as {@code after}; an empty page is the end. */
+    @GetMapping("/{id}/results")
+    List<BatchRepository.Result> results(@PathVariable UUID id, @RequestParam(defaultValue = "0") long after,
+            @RequestParam(defaultValue = "100") @Min(1) @Max(1000) int limit) {
+        return batches.results(id, after, limit);
     }
 }

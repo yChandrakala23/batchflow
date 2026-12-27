@@ -91,4 +91,17 @@ class BatchApiTest extends IntegrationTest {
         }
         assertThat(db.queryForObject("SELECT count(*) FROM jobs", Long.class)).isEqualTo(200);
     }
+
+    @Test
+    void resultsAreReadPageByPage() throws Exception {
+        UUID id = batches.create(List.of("a", "b", "c"));
+        batches.create(List.of("other batch"));
+        db.update("UPDATE jobs SET status = 'DONE', result = 'answer' WHERE id = 1");
+
+        http.perform(get("/batches/" + id + "/results?limit=2")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2)).andExpect(jsonPath("$[0].result").value("answer"));
+        http.perform(get("/batches/" + id + "/results?limit=2&after=2"))
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].prompt").value("c"));
+        http.perform(get("/batches/" + id + "/results?limit=1001")).andExpect(status().isBadRequest());
+    }
 }

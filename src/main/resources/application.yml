@@ -9,6 +9,8 @@ spring:
     port: ${REDIS_PORT:6380}
     timeout: 1s             # the default of 60 s would freeze workers when Redis is down
     connect-timeout: 1s
+management:
+  endpoints.web.exposure.include: health, prometheus
 batchflow:
   workers: 4
   claim-size: 10        # jobs a worker takes per claim
@@ -23,5 +25,10 @@ batchflow:
   reservation: maximum  # or average, predicted: faster, but the limit can be exceeded; see README
   pause-after-failures: 10  # failures in a row; keep above max-attempts so one bad job cannot cause a pause
   provider-pause: 15s
+  provider: fake        # or openai: any API with OpenAI's chat completions format
+  openai:
+    base-url: ${LLM_BASE_URL:http://127.0.0.1:11434/v1}   # Ollama on this computer
+    model: ${LLM_MODEL:llama3.1}
+    api-key: ${LLM_API_KEY:}
   fake-provider-latency: 50ms
   fake-provider-failure-rate: 0

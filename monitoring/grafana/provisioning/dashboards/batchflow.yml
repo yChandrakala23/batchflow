@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: batchflow
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

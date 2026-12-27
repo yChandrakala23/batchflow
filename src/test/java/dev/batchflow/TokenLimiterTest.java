@@ -8,6 +8,7 @@ import dev.batchflow.limit.ReplyLengthPredictor;
 import dev.batchflow.limit.TokenLimiter;
 import dev.batchflow.provider.LlmProvider;
 import dev.batchflow.worker.WorkerPool;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -121,7 +122,7 @@ class TokenLimiterTest extends IntegrationTest {
             Thread.sleep(30);
             now.decrementAndGet();
             return new LlmProvider.Reply("ok", 5, 5);
-        }, new TokenLimiter(redis, props), props);
+        }, new TokenLimiter(redis, props), props, new SimpleMeterRegistry());
         pool.start(4);
         try {
             long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
@@ -153,7 +154,7 @@ class TokenLimiterTest extends IntegrationTest {
 
         // Each pool has its own limiter object, as separate processes would: only Redis is shared.
         List<WorkerPool> pools = new ArrayList<>();
-        for (int i = 0; i < 4; i++) pools.add(new WorkerPool(queue, provider, new TokenLimiter(redis, props), props));
+        for (int i = 0; i < 4; i++) pools.add(new WorkerPool(queue, provider, new TokenLimiter(redis, props), props, new SimpleMeterRegistry()));
         try {
             for (WorkerPool pool : pools) pool.start(4);
             long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();

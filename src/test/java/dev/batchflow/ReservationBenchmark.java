@@ -9,6 +9,7 @@ import dev.batchflow.provider.LlmProvider;
 import dev.batchflow.worker.WorkerPool;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -99,7 +100,7 @@ class ReservationBenchmark extends IntegrationTest {
         BatchflowProperties props = new BatchflowProperties(0, 1, Duration.ofSeconds(30), 5, Duration.ofMillis(50),
                 Duration.ofSeconds(1), Duration.ofSeconds(4), LIMIT, Duration.ofNanos(WINDOW_NS), maxOutput, mode, 10,
                 Duration.ofSeconds(1), null, 0);
-        WorkerPool pool = new WorkerPool(queue, provider, new TokenLimiter(redis, props), props);
+        WorkerPool pool = new WorkerPool(queue, provider, new TokenLimiter(redis, props), props, new SimpleMeterRegistry());
         long start = System.nanoTime();
         pool.start(WORKERS);
         try {

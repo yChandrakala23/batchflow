@@ -7,6 +7,7 @@ import dev.batchflow.limit.ReplyLengthPredictor;
 import dev.batchflow.limit.TokenLimiter;
 import dev.batchflow.provider.LlmProvider;
 import dev.batchflow.provider.ProviderException;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import java.util.List;
@@ -42,6 +43,7 @@ public class WorkerPool {
     private final TokenLimiter limiter;
     private final ReplyLengthPredictor predictor;
     private final ProviderBreaker breaker;
+    private final Metrics metrics;
     private final BatchflowProperties props;
     private final Set<Job> held = ConcurrentHashMap.newKeySet();
     private final ExecutorService workers = Executors.newCachedThreadPool();
@@ -49,12 +51,14 @@ public class WorkerPool {
     private final ScheduledExecutorService maintenance = Executors.newScheduledThreadPool(2);
     private volatile boolean running = true;
 
-    public WorkerPool(JobQueue queue, LlmProvider provider, TokenLimiter limiter, BatchflowProperties props) {
+    public WorkerPool(JobQueue queue, LlmProvider provider, TokenLimiter limiter, BatchflowProperties props,
+            MeterRegistry registry) {
         this.queue = queue;
         this.provider = provider;
         this.limiter = limiter;
         this.predictor = new ReplyLengthPredictor(props.reservation());
         this.breaker = new ProviderBreaker(props.pauseAfterFailures(), props.providerPause());
+        this.metrics = new Metrics(registry, breaker);
         this.props = props;
     }
 
@@ -129,11 +133,15 @@ public class WorkerPool {
                 return;
             }
             stillOurs = queue.complete(job, callProvider(job, reservation, mostTokens));
+            if (stillOurs) metrics.job("done");
         } catch (ProviderException e) {
             stillOurs = recordFailure(job, e);
         }
         held.remove(job);
-        if (!stillOurs) log.warn("Lost the lease on job {}; outcome discarded", job.id());
+        if (!stillOurs) {
+            metrics.job("lost");
+            log.warn("Lost the lease on job {}; outcome discarded", job.id());
+        }
     }
 
     /**
@@ -143,6 +151,7 @@ public class WorkerPool {
      * @return false if this pool is stopping or no longer owns the job
      */
     private boolean awaitPermission(Job job, String reservation, long inputTokens) throws InterruptedException {
+        long start = System.nanoTime();
         while (running && held.contains(job)) {
             long waitMs = breaker.waitMs();
             if (waitMs == 0) {
@@ -155,7 +164,10 @@ public class WorkerPool {
                     waitMs = ERROR_MS;
                 }
                 if (waitMs == 0) {
-                    if (breaker.tryCall()) return true;
+                    if (breaker.tryCall()) {
+                        metrics.waited(start);
+                        return true;
+                    }
                     updateLimiter(() -> limiter.cancel(reservation));
                     waitMs = IDLE_MS;
                 }
@@ -172,26 +184,42 @@ public class WorkerPool {
 
     private boolean recordFailure(Job job, ProviderException e) {
         Duration delay = Backoff.delay(job.failures(), props.retryBase(), props.retryMax());
-        if (!e.retryable()) return queue.giveUp(job, e.getMessage());
-        // While the provider is down every job would fail, so do not use up this one's attempts.
-        if (breaker.waitMs() > 0) return queue.postpone(job, e.getMessage(), delay);
         boolean lastAttempt = job.failures() + 1 >= props.maxAttempts();
-        return lastAttempt ? queue.giveUp(job, e.getMessage()) : queue.retryLater(job, e.getMessage(), delay);
+        String outcome;
+        boolean stillOurs;
+        if (e.retryable() && breaker.waitMs() > 0) {
+            // While the provider is down every job would fail, so do not use up this one's attempts.
+            outcome = "postponed";
+            stillOurs = queue.postpone(job, e.getMessage(), delay);
+        } else if (e.retryable() && !lastAttempt) {
+            outcome = "retried";
+            stillOurs = queue.retryLater(job, e.getMessage(), delay);
+        } else {
+            outcome = "dead";
+            stillOurs = queue.giveUp(job, e.getMessage());
+        }
+        if (stillOurs) metrics.job(outcome);
+        return stillOurs;
     }
 
     /** Limits how long a call may take. Without this, a call that hangs would have its lease renewed forever. */
     private String callProvider(Job job, String reservation, long mostTokens) throws InterruptedException {
+        long start = System.nanoTime();
         Future<LlmProvider.Reply> call = calls.submit(() -> provider.complete(job.prompt(), props.maxOutputTokens()));
         try {
             LlmProvider.Reply reply = call.get(props.providerTimeout().toMillis(), TimeUnit.MILLISECONDS);
             if (breaker.succeeded()) log.info("Provider is back; resuming");
+            metrics.call("ok", start);
+            metrics.tokens(reply);
             predictor.record(job.batchId(), reply.outputTokens());
             updateLimiter(() -> limiter.settle(reservation, reply.tokens()));
             return reply.text();
         } catch (TimeoutException e) {
+            metrics.call("timeout", start);
             // Not settled: the provider may still be working on it, so the full reservation stays until it expires.
             throw failed(new ProviderException("No reply within " + props.providerTimeout(), true));
         } catch (ExecutionException e) {
+            metrics.call("error", start);
             // The provider may have charged for a failed call, so assume it used the most it could.
             updateLimiter(() -> limiter.settle(reservation, mostTokens));
             throw failed(e.getCause() instanceof ProviderException known
@@ -224,7 +252,10 @@ public class WorkerPool {
 
     private void recoverJobs() {
         int recovered = queue.recoverExpired(props.maxAttempts());
-        if (recovered > 0) log.warn("Recovered {} jobs whose worker stopped renewing them", recovered);
+        if (recovered > 0) {
+            metrics.recovered(recovered);
+            log.warn("Recovered {} jobs whose worker stopped renewing them", recovered);
+        }
     }
 
     /** A scheduled task that throws is never run again, so errors must not escape. */
